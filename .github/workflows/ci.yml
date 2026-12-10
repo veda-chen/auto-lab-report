@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install python-docx pandas numpy openpyxl
+
+      - name: 脚本回归自测
+        run: python scripts/selftest.py
+
+      - name: 端到端链路（预期门禁 UNVERIFIED）
+        run: python demo/run_demo.py
+
+      - name: 保留 demo 产物便于排查
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-out
+          path: demo/out/
+          if-no-files-found: ignore

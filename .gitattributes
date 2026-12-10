@@ -1,0 +1,7 @@
+# 统一换行，避免 Windows 检出时把整仓库标成「全部改动」
+* text=auto eol=lf
+
+*.docx binary
+*.pdf binary
+*.png binary
+*.jpg binary
