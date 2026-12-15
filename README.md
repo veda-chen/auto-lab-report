@@ -6,6 +6,8 @@
 
 > **它不会替你编数据，也不会替你下结论。** 它是把「你已经做完的实验」整理成一份站得住的报告，不是把「你没做的实验」写成做过了。
 
+![auto-lab-report v0.3.0 功能概览：实验材料 → 指标卡片 → 机械校验 → DOCX 初稿；PASS / NEEDS_FIXES / UNVERIFIED](docs/preview.png)
+
 ---
 
 ## 它保证什么，不保证什么
@@ -130,6 +132,7 @@ python demo/run_demo.py
 | `index.js` | DSH Host 插件入口：注册技能、`auto_lab_report` 工具与 `autoLabReport` 会话投影 |
 | `client.js` | DSH Client 插件：输入框上方的「实验报告进展」折叠条（读取 `autoLabReport` 会话投影） |
 | `package.json` / `cordis.patch.yml` | DSH bundle 清单与插件行；`locale/`、`icon.svg` 为插件页显示资源 |
+| `docs/` | 插件介绍页的预览图 `preview.png` 与中英文详情文档 `DETAIL.zh.md` / `DETAIL.md`（同图用于 README） |
 | `examples/` | 一份完整示范（虚构值），只可参考结构与句式 |
 | `demo/` | 一条命令跑通全链路，看它实际产出什么 |
 

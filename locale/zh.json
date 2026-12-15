@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "实验报告助手",
-    "description": "在 DSH 内把实验指导书、原始数据和课程模板写成可追溯的实验报告初稿。包含 auto-lab-report 技能与 auto_lab_report 工具：探测模板、三态门禁校验、DOCX 渲染、指标提取与读图。只用本机文件与 Python，不上传数据；不保证物理正确，不能替代本人核对、独立审查和填写个人信息。"
+    "description": "在 DSH 内把实验指导书、原始数据和课程模板写成可追溯的实验报告初稿。包含 auto-lab-report 技能与 auto_lab_report 工具：探测模板、三态门禁校验、DOCX 渲染、指标提取与读图。只用本机文件与 Python，不上传数据；不保证物理正确，不能替代本人核对、独立审查和填写个人信息。",
+    "detail": "docs/DETAIL.zh.md"
   }
 }

@@ -27,7 +27,8 @@
     "templates",
     "references",
     "scripts",
-    "examples"
+    "examples",
+    "docs"
   ],
   "dsh": {
     "bundle": {
