@@ -15,7 +15,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 export const name = 'auto-lab-report';
-export const inject = ['tools', 'skills', 'workingDirectory'];
+export const inject = ['tools', 'skills', 'workingDirectory', 'sessionProjections'];
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = path.join(ROOT, 'scripts');
@@ -47,6 +47,21 @@ const SCRIPTS_BY_ACTION = {
 
 /** Actions whose scripts accept `--json` and print a machine-readable result on stdout. */
 const JSON_ACTIONS = new Set(['validate', 'extract_metrics', 'extract_sysid', 'compare_similarity']);
+
+/** Session projection key: the client reads this through `useProjection('autoLabReport')`. */
+const PROJECTION_KEY = 'autoLabReport';
+
+/** Tool actions that count as evidence for one of the five tool-backed checkpoints. */
+const STAGE_FOR_ACTION = {
+  environment: 'environment',
+  probe_template: 'template',
+  extract_metrics: 'data',
+  extract_sysid: 'data',
+  extract_media: 'data',
+  read_bar_chart: 'data',
+  validate: 'gate',
+  render_docx: 'render',
+};
 
 let cachedPython;
 
@@ -742,7 +757,106 @@ function renderToolResult(_args, value) {
   return [{ type: 'text', text: lines.join('\n') }];
 }
 
-export function apply(ctx) {
+function clipText(value, max) {
+  const text = String(value ?? '');
+  return text.length > max ? `${text.slice(0, Math.max(0, max - 1))}…` : text;
+}
+
+/**
+ * Persisted as `tool/result.data.meta` for replay and for the session projection below.
+ * It must stay pure (args + canonical value only) and small enough to store for every call.
+ */
+function buildPresentationMeta(_args, value) {
+  const meta = {
+    action: String(value.action || ''),
+    ok: value.ok === true,
+    exit_code: Number.isInteger(value.exit_code) ? value.exit_code : 0,
+    summary: clipText(value.summary, 220),
+  };
+  if (value.action === 'validate' && value.data && Array.isArray(value.data.checks)) {
+    const counts = { PASS: 0, NEEDS_FIXES: 0, UNVERIFIED: 0 };
+    const issues = [];
+    for (const check of value.data.checks) {
+      if (counts[check.status] !== undefined) counts[check.status] += 1;
+      if (check.status !== 'PASS') {
+        const allDetails = Array.isArray(check.details) ? check.details : [];
+        issues.push({
+          status: String(check.status),
+          check: clipText(check.check, 120),
+          details: allDetails.slice(0, 4).map((item) => clipText(item, 240)),
+          detailsTotal: allDetails.length,
+        });
+      }
+    }
+    meta.gate = { verdict: String(value.data.verdict || ''), counts, issues };
+  }
+  return { autoLabReport: meta };
+}
+
+const projectionObjectSchema = {
+  parse(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('autoLabReport projection expects an object');
+    }
+    return value;
+  },
+};
+
+function emptyProjectionState() {
+  return { lastAction: null, lastSeq: -1, evidence: {}, gate: null };
+}
+
+function foldProjectionEvent(state, event) {
+  if (!event || event.type !== 'tool/result') return state;
+  const meta = event.data && event.data.meta && event.data.meta.autoLabReport;
+  if (!meta || typeof meta !== 'object' || typeof meta.action !== 'string') return state;
+  const action = meta.action;
+  const stage = STAGE_FOR_ACTION[action];
+  const seq = typeof event.seq === 'number' ? event.seq : state.lastSeq;
+
+  let evidence = state.evidence;
+  if (stage) {
+    evidence = {
+      ...evidence,
+      [stage]: {
+        ok: meta.ok === true,
+        action,
+        exit_code: Number(meta.exit_code) || 0,
+        summary: typeof meta.summary === 'string' ? meta.summary : '',
+        seq,
+      },
+    };
+  }
+
+  let gate = state.gate;
+  if (action === 'validate') {
+    if (meta.gate && typeof meta.gate === 'object') {
+      gate = {
+        verdict: String(meta.gate.verdict || ''),
+        counts: meta.gate.counts && typeof meta.gate.counts === 'object'
+          ? meta.gate.counts
+          : { PASS: 0, NEEDS_FIXES: 0, UNVERIFIED: 0 },
+        issues: Array.isArray(meta.gate.issues) ? meta.gate.issues : [],
+        seq,
+      };
+    } else {
+      // A later validate without a parseable result must replace the old gate,
+      // not leave an earlier PASS visible as if it were still the latest answer.
+      gate = {
+        verdict: '',
+        counts: { PASS: 0, NEEDS_FIXES: 0, UNVERIFIED: 0 },
+        issues: [],
+        seq,
+        invalid: true,
+        exit_code: Number(meta.exit_code) || 0,
+      };
+    }
+  }
+
+  return { ...state, lastAction: action, lastSeq: seq, evidence, gate };
+}
+
+export async function apply(ctx) {
   const skill = loadSkill();
   ctx.skills.register({
     name: SKILL_NAME,
@@ -776,9 +890,23 @@ export function apply(ctx) {
         required: ['ok', 'action', 'exit_code'],
       },
       render: renderToolResult,
+      presentationMeta: buildPresentationMeta,
     },
     async execute(args, exec) {
       return runAction(ctx, args, exec);
+    },
+  });
+
+  await ctx.sessionProjections.register({
+    key: PROJECTION_KEY,
+    stateSchema: projectionObjectSchema,
+    stateVersion: 1,
+    init: () => emptyProjectionState(),
+    apply: foldProjectionEvent,
+    wire: {
+      viewSchema: projectionObjectSchema,
+      view: (state) => state,
+      summary: false,
     },
   });
 }

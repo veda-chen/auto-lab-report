@@ -1,7 +1,7 @@
 {
   "name": "dsh-auto-lab-report",
-  "version": "0.2.0",
-  "description": "Bundled auto-lab-report skill plus the auto_lab_report tool for probing course templates, validating, and rendering engineering lab reports in DSH.",
+  "version": "0.3.0",
+  "description": "Bundled auto-lab-report skill, the auto_lab_report tool, and a session progress dock for engineering lab reports in DSH.",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -9,6 +9,7 @@
   "icon": "./icon.svg",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -16,6 +17,7 @@
   },
   "files": [
     "index.js",
+    "client.js",
     "cordis.patch.yml",
     "icon.svg",
     "locale/*.json",
@@ -30,6 +32,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
     }
   },
   "engines": {

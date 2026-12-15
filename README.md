@@ -29,7 +29,7 @@
 
 ---
 
-## 在 DSH 里安装（推荐，v0.2）
+## 在 DSH 里安装（推荐，v0.3）
 
 本仓库同时是一个 DSH bundle（`package.json` 声明 `dsh.bundle.patch`）。安装一次后，它在所有工作区可用：
 
@@ -38,6 +38,14 @@
 3. 新会话里输入 `/auto-lab-report` 开始；需要跑确定性脚本时，Agent 用新增的 **`auto_lab_report`** 工具。
 
 `auto_lab_report` 的 action：`environment`（解释器与依赖探测）、`probe_template`、`validate`、`render_docx`、`extract_metrics`、`extract_sysid`、`extract_media`、`compare_similarity`、`read_bar_chart`。它统一解析 Python、以会话目录（或 `dir`）为基准，返回 `ok / exit_code / summary / data`；`validate` 直接返回 `verdict` 与逐项 `checks`，不需要自己拼 `--draft` 等参数。完整示例见 `SKILL.md` 顶部。
+
+**v0.3 的轻量界面：** 用过 `auto_lab_report` 的会话里，输入框上方会出现可折叠的「实验报告进展」条。它由一份 Host 会话投影驱动（`autoLabReport`，只从工具结果重放，不扫文件、不调模型），显示：
+
+- 5 个工具证据检查点：`P 环境探测`、`0 模板探测`、`2 数据/读图`、`5 机械校验`、`7 DOCX 渲染`（显示的是 `工具证据 n/5`，命令成功不代表报告合格）；
+- 最近一次 `validate` 的三态门禁与计数（通过 / 未验证 / 待修）；
+- 未验证项与待修项的名称和首条详情。
+
+门禁只代表最近一次成功的 `validate`；如果之后还有工具调用，它会显示「待复核」；一次无法解析结果的 `validate` 会替换掉旧门禁而不会保留旧的 PASS。面板只在有这些工具证据的会话里出现，不改变任何报告事实；写作、归因与独立审查仍需按阶段流程完成。
 
 插件要求 DSH 0.3.0-rc.2 或同一兼容范围，并需要本机能找到带 `python-docx` 的 Python（也可用环境变量 `ALR_PYTHON` 指定）。插件只调用本仓库随包脚本，不上传数据。
 
@@ -110,6 +118,7 @@ python demo/run_demo.py
 | `references/` | 运行环境适配、差异仲裁协议、归因假设库、禁用词表、来源质量、失败模式 |
 | `scripts/` | 9 个脚本：探测模板 / 抽指标 / 读柱图 / 渲染 docx / 门禁 / 相似度 / 自测 |
 | `index.js` | DSH Host 插件入口：注册技能与 `auto_lab_report` 工具 |
+| `client.js` | DSH Client 插件：输入框上方的「实验报告进展」折叠条（读取 `autoLabReport` 会话投影） |
 | `package.json` / `cordis.patch.yml` | DSH bundle 清单与插件行；`locale/`、`icon.svg` 为插件页显示资源 |
 | `examples/` | 一份完整示范（虚构值），只可参考结构与句式 |
 | `demo/` | 一条命令跑通全链路，看它实际产出什么 |

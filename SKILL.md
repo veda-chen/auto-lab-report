@@ -13,6 +13,7 @@ description: 为自动化专业本科生写实验报告初稿并强制自查。�
 > `validate`（dir，默认读标准文件名）→ `render_docx`（template、draft、out、front）→
 > `extract_media` / `read_bar_chart` / `compare_similarity`。
 > 例：`auto_lab_report({action:"validate", dir:"产出"})`。下文的 `& $py scripts\...` 是等价命令行回退。
+> 在 DSH 对话里，调用 `auto_lab_report` 后，输入框上方会出现「实验报告进展」折叠条：5 个工具证据检查点、最近一次 `validate` 的门禁与未验证项。它只统计工具证据（命令成功不等于报告合格），门禁可能因之后还有工具调用而标为「待复核」；不等于独立审查，也不替代人工确认。
 
 ## 0 开跑前先读这六条
 
