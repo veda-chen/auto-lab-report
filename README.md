@@ -1,6 +1,6 @@
 # auto-lab-report
 
-把「实验指导书 + 实验数据 + 课程模板」变成一份结构完整、逻辑闭环、没有空话、格式合规的**实验报告初稿（docx）**，并在交付前用机械门禁把自己查一遍。
+**DSH 专属的实验报告初稿插件（v0.3.0）。** 把「实验指导书 + 实验数据 + 课程模板」变成一份结构完整、逻辑闭环、没有空话、格式合规的**实验报告初稿（docx）**，并在交付前用机械门禁把自己查一遍。
 
 面向工科本科生：自动化、计算机、电子、机电、通信这类课程里那些「要做实验、要写报告、老师按评分点给分」的活。
 
@@ -29,13 +29,13 @@
 
 ---
 
-## 在 DSH 里安装（推荐，v0.3）
+## 在 DSH 里安装（推荐）
 
 本仓库同时是一个 DSH bundle（`package.json` 声明 `dsh.bundle.patch`）。安装一次后，它在所有工作区可用：
 
 1. DSH Desktop → **Plugins → Add plugin**，选择本目录（或用 Agent 的 `plugin_manager install_bundle` 指向这个目录）。
 2. 在插件页启用「**实验报告助手**」。
-3. 新会话里输入 `/auto-lab-report` 开始；需要跑确定性脚本时，Agent 用新增的 **`auto_lab_report`** 工具。
+3. 新会话里输入 `/auto-lab-report` 开始；需要跑确定性脚本时，Agent 会使用 **`auto_lab_report`** 工具。
 
 `auto_lab_report` 的 action：`environment`（解释器与依赖探测）、`probe_template`、`validate`、`render_docx`、`extract_metrics`、`extract_sysid`、`extract_media`、`compare_similarity`、`read_bar_chart`。它统一解析 Python、以会话目录（或 `dir`）为基准，返回 `ok / exit_code / summary / data`；`validate` 直接返回 `verdict` 与逐项 `checks`，不需要自己拼 `--draft` 等参数。完整示例见 `SKILL.md` 顶部。
 
@@ -43,19 +43,19 @@
 
 - 5 个工具证据检查点：`P 环境探测`、`0 模板探测`、`2 数据/读图`、`5 机械校验`、`7 DOCX 渲染`（显示的是 `工具证据 n/5`，命令成功不代表报告合格）；
 - 最近一次 `validate` 的三态门禁与计数（通过 / 未验证 / 待修）；
-- 未验证项与待修项的名称和首条详情。
+- 未验证项与待修项的名称与详情（单项最多展示前 4 条，其余给条数）。
 
-门禁只代表最近一次成功的 `validate`；如果之后还有工具调用，它会显示「待复核」；一次无法解析结果的 `validate` 会替换掉旧门禁而不会保留旧的 PASS。面板只在有这些工具证据的会话里出现，不改变任何报告事实；写作、归因与独立审查仍需按阶段流程完成。
+门禁只代表最近一次成功的 `validate`；如果之后还有工具调用，它会显示「待复核」；一次无法解析结果的 `validate` 会替换掉旧门禁而不会保留旧的 PASS。面板只在有这些工具证据的会话里出现，不改变任何报告事实；写作、归因与独立审查仍需按阶段流程完成。只输入 `/auto-lab-report` 不会产生面板——要等第一次调用 `auto_lab_report`。
 
-插件要求 DSH 0.3.0-rc.2 或同一兼容范围，并需要本机能找到带 `python-docx` 的 Python（也可用环境变量 `ALR_PYTHON` 指定）。插件只调用本仓库随包脚本，不上传数据。
+插件要求 DSH 0.3.0-rc.2（`engines.dsh: ^0.3.0-rc.2`），并需要本机能找到带 `python-docx` 的 Python（也可用环境变量 `ALR_PYTHON` 指定）。插件无 npm 依赖、无安装脚本，只调用本仓库随包脚本，不上传数据。
 
-不想装插件时，仍可按下面方式把仓库当普通 skill 使用（但没有 `auto_lab_report` 工具）：
+不想装插件时，仍可按下面方式把仓库当普通 skill 使用（但没有 `auto_lab_report` 工具和进展面板）：
 
 ## 不装插件：手动三步
 
 ```bash
-# 1. 放到你的 harness 的技能目录（以 dsh 为例）
-#    把本仓库除 demo/ 外的内容复制到 <工作区>/.dsh/skills/auto-lab-report/
+# 1. 把 SKILL.md、templates/、references/、scripts/、examples/ 复制到
+#    <工作区>/.dsh/skills/auto-lab-report/   （dsh）
 
 # 2. 在对话里显式调用
 /auto-lab-report
@@ -72,6 +72,16 @@ python demo/run_demo.py
 它会用 `examples/电机控制建模/`（全虚构示范值）现场造一份课程模板，跑完探测、渲染、门禁，产物落在 `demo/out/`。预期结果是 **退出码 2 / UNVERIFIED** —— 那是正确行为，不是失败，原因见下面「三态结论」。
 
 依赖只有 Python 3.10+ 与 `python-docx`（`pandas`、`numpy`、`openpyxl` 按需）。**不要用系统里随便一个 `python`** —— 缺 `python-docx` 会失败，怎么解析解释器见 `references/运行环境适配.md`。
+
+---
+
+## 版本
+
+| 版本 | 内容 |
+|---|---|
+| v0.1 | DSH bundle 壳：注册 `auto-lab-report` 技能（含 templates/references/scripts 资源基底）、中英文标题、图标与说明 |
+| v0.2 | `auto_lab_report` Host 工具：封装 `probe_template` / `validate` / `render_docx` / `extract_metrics` / `extract_sysid` / `extract_media` / `compare_similarity` / `read_bar_chart`，自动解析 Python、返回结构化结果 |
+| v0.3 | `presentationMeta` + `autoLabReport` 会话投影 + 输入框上方「实验报告进展」折叠条（工具证据检查点、最近门禁、未验证项/待修项） |
 
 ---
 
@@ -93,7 +103,7 @@ python demo/run_demo.py
 
 ## 门禁查什么
 
-`scripts/validate.py` 共 17 项检查，典型输出：
+`scripts/validate.py` 共 17 项检查（插件里由 `auto_lab_report({action:"validate", dir:"产出"})` 调用）。典型输出：
 
 ```
 [PASS        ] 事实一致（正文数字 = 指标卡片/白名单）
@@ -113,11 +123,11 @@ python demo/run_demo.py
 
 | 路径 | 内容 |
 |---|---|
-| `SKILL.md` | 技能正文：阶段状态机 + 铁律。**从这里开始读** |
+| `SKILL.md` | 技能正文：阶段状态机 + 铁律 + `auto_lab_report` 用法。**从这里开始读** |
 | `templates/` | 报告骨架、指标卡片、评分点清单、运行记录、句式库 |
 | `references/` | 运行环境适配、差异仲裁协议、归因假设库、禁用词表、来源质量、失败模式 |
 | `scripts/` | 9 个脚本：探测模板 / 抽指标 / 读柱图 / 渲染 docx / 门禁 / 相似度 / 自测 |
-| `index.js` | DSH Host 插件入口：注册技能与 `auto_lab_report` 工具 |
+| `index.js` | DSH Host 插件入口：注册技能、`auto_lab_report` 工具与 `autoLabReport` 会话投影 |
 | `client.js` | DSH Client 插件：输入框上方的「实验报告进展」折叠条（读取 `autoLabReport` 会话投影） |
 | `package.json` / `cordis.patch.yml` | DSH bundle 清单与插件行；`locale/`、`icon.svg` 为插件页显示资源 |
 | `examples/` | 一份完整示范（虚构值），只可参考结构与句式 |
@@ -125,12 +135,24 @@ python demo/run_demo.py
 
 ---
 
+## 开发与测试
+
+```bash
+python scripts/selftest.py   # 脚本回归自测，全部断言通过、退出码 0
+python demo/run_demo.py      # 端到端链路，门禁预期退出码 2（UNVERIFIED）
+```
+
+改了 `index.js` / `client.js` 后还需要在 DSH 里重载插件：`plugin_manager` 对 `dsh-auto-lab-report` 执行 `set_bundle(enabled: true)` 会刷新本地链接的改动；再用新会话或调用一次 `auto_lab_report` 确认技能目录、工具与进展面板都已出现。`node --check index.js` / `node --check client.js` 只做语法检查，不等于 UI 渲染验证。
+
+---
+
 ## 已知限制（说实话的部分）
 
-- **只在一份真实课程材料上跑通过**（自动化专业「反馈系统工程设计」实验）。换第二份他人材料复跑这件事还没做，所以「通用技能」这四个字目前只有一份证据。
-- **只在 dsh 上实测**。Claude Code / Codex 的加载方式不同（后者见 `AGENTS.md`），尚未验证。
+- **只在一份真实课程材料上跑通过**（自动化专业「反馈系统工程设计」实验二）。换第二份他人材料复跑这件事还没做，所以「通用技能」这四个字目前只有一份证据；内容生成质量仍在迭代。
+- **DSH 专属，且只在 0.3.0-rc.2 实测**。Claude Code / Codex 不是当前交付目标，`references/运行环境适配.md` §4 的其它 harness 记录仅是历史实测。
 - **中文优先**。禁用词表与部分门禁规则绑中文措辞，换英文材料需要换词表，扩展点见 `CONTRIBUTING.md`。
 - **Word 相关能力强依赖环境**。docx 渲染跨平台可用；PDF 版式目视需要 Word 或 LibreOffice，没有就如实记 UNVERIFIED。
+- **进展面板是工具证据面板，不是质量认证**。它只由 `auto_lab_report` 的 `meta` 重放得出，不读取报告文件是否在之后被编辑；`工具证据 5/5` 或一条 `PASS` 都不能替代人工核对、Word 目视和独立审查。界面已做 live 槽位与投影校验，尚未做逐页截图确认。
 
 ---
 
