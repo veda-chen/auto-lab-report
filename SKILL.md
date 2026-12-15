@@ -7,6 +7,13 @@ description: 为自动化专业本科生写实验报告初稿并强制自查。�
 
 把「实验指导书 + 实验数据」变成一份**结构完整、逻辑闭环、无占位符、无空话、格式合规、可直接提交**的实验报告初稿，并附一份把责任边界写清楚的自查说明。
 
+> **DSH 插件已安装时：优先用 `auto_lab_report` 工具跑脚本，不要自己拼 Python 命令。**
+> 它已解析好带 `python-docx` 的解释器，并以会话工作目录（或 `dir`）为相对路径基准。动作：
+> `environment` → `probe_template`（template）→ `extract_metrics` / `extract_sysid`（mode）→
+> `validate`（dir，默认读标准文件名）→ `render_docx`（template、draft、out、front）→
+> `extract_media` / `read_bar_chart` / `compare_similarity`。
+> 例：`auto_lab_report({action:"validate", dir:"产出"})`。下文的 `& $py scripts\...` 是等价命令行回退。
+
 ## 0 开跑前先读这六条
 
 1. **半自动边界**：出初稿 + 强制自查，不做全流程代写。同学的判断始终在环内。
@@ -25,7 +32,6 @@ description: 为自动化专业本科生写实验报告初稿并强制自查。�
 | `references/运行环境适配.md` | **阶段 P 必读**。能力探测、解释器路径、命令方言、B 档处置 |
 | `references/差异仲裁协议.md` | 阶段 3 出现「实测 vs 理论」冲突时 |
 | `references/归因假设库.md` | 阶段 3 排假设时（七层 + 每条的可观测特征） |
-| `templates/句式库.md` | 阶段 4 填槽位时 |
 | `references/禁用词与空话表.md` | 阶段 4 写完、阶段 5 审查前 |
 | `references/来源质量规则.md` | 阶段 1/3 需要引用外部来源或联网查证时 |
 | `references/失败模式表.md` | 校验报出缺陷、但不知道错在哪时 |
@@ -39,8 +45,11 @@ description: 为自动化专业本科生写实验报告初稿并强制自查。�
 | `scripts/compare_similarity.py` | 阶段 5 相似度（无往年报告则跳过并记 UNVERIFIED） |
 | `scripts/extract_metrics.py` | 阶段 2 有阶跃/时域原始数据时（L1） |
 | `scripts/extract_sysid.py` | 阶段 2 有辨识类数据时（L1）：M 序列 / Bode / 直流偏置 / 正弦响应 |
+| `scripts/extract_media.py` | 阶段 2/0 从含截图的 docx 里按顺序抽图并登记 |
+| `scripts/read_bar_chart.py` | 阶段 2 需要从柱状图截图读数值时 |
 | `scripts/render_docx.py` | 阶段 7 渲染 docx（默认 `--mode sections`，按模板章节填充） |
 | `scripts/selftest.py` | **仅维护者**：改脚本后跑回归自测，使用者不需要 |
+| `index.js` / `package.json` | **仅 DSH 插件维护者**：注册本技能与 `auto_lab_report` 工具；普通写作不用读 |
 | `examples/电机控制建模/` | 需要看完整样例时。**只可参考结构与句式，数值/结论/平台型号一律不得当作本次实验的默认事实** |
 
 ## 2 阶段流程（状态机）
@@ -74,6 +83,8 @@ description: 为自动化专业本科生写实验报告初稿并强制自查。�
 | P3 | 解释器 | 落 `probe_env.py` 并执行，看 `docx` / `pandas` / `numpy` / `openpyxl` 是否可导入 |
 | P4 | 子代理 | 起一个只做算术的子代理，看能否返回结果 |
 | P5 | 联网 | 需要查证时才用；阶段 P 不强制 |
+
+- DSH 插件可用时，P3 可直接调用 `auto_lab_report({action:"environment"})`，把返回的解释器路径、版本与模块结果记入运行记录；其余探测照常。
 
 - **A 全能力**：全流程。
 - **B 无 shell**：能出指标卡片、正文 md、自查说明；**不能算指标、不能跑硬校验、不能产出 docx**。必须按适配文档 §2 给同学三条处置路径，并声明校验项全部 UNVERIFIED。**B 档不得声称产出终稿。**
@@ -127,6 +138,8 @@ description: 为自动化专业本科生写实验报告初稿并强制自查。�
   ```
 
   脚本只输出可粘贴的卡片行（附数据 sha256 前 8 位与行数），**不绘图**、**不写卡片文件**；算不出的项输出【待补】并给原因，**不得用估算值替换**。每个数值仍需同学确认后才进卡片。
+
+   DSH 插件可用时，`auto_lab_report({action:"extract_metrics", …})` / `{action:"extract_sysid", mode:"…", …}` 是等价入口，直接返回结构化 L1 结果。
 
 - **系统辨识/频域类数据用另一个脚本**（`extract_metrics.py` 只管阶跃响应）：
 
@@ -209,6 +222,8 @@ description: 为自动化专业本科生写实验报告初稿并强制自查。�
 - 审查产物只允许落在指定路径（`审查记录.md`）。
 - 跑 `scripts/validate.py` 做确定性校验；无往年报告时跑不了相似度，该项记 UNVERIFIED。
 
+  DSH 插件里的等价入口：`auto_lab_report({action:"validate", dir:"产出"})`（自动带 `--json`，返回 verdict 与逐项 checks）。
+
   ```
   & $py scripts\validate.py --draft 报告草稿.md --card 指标卡片.md --rubric 评分点清单.md `
       --selfcheck 自查说明.md --review 审查记录.md --docx 实验报告.docx `
@@ -242,6 +257,8 @@ description: 为自动化专业本科生写实验报告初稿并强制自查。�
 三件套：**docx + 自查说明 + 运行记录**。
 
 - docx 由 `scripts/render_docx.py` 复制课程模板后填充（模板是源文档，不是风格参考）。
+
+  DSH 插件里的等价入口：`auto_lab_report({action:"render_docx", dir:"产出", template:"…/实验报告模板.docx", front:{"实验名称":"…"}})`。
 
   ```
   & $py scripts\render_docx.py --template 实验报告模板.docx --draft 报告草稿.md `

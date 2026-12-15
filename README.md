@@ -29,7 +29,21 @@
 
 ---
 
-## 三步开始
+## 在 DSH 里安装（推荐，v0.2）
+
+本仓库同时是一个 DSH bundle（`package.json` 声明 `dsh.bundle.patch`）。安装一次后，它在所有工作区可用：
+
+1. DSH Desktop → **Plugins → Add plugin**，选择本目录（或用 Agent 的 `plugin_manager install_bundle` 指向这个目录）。
+2. 在插件页启用「**实验报告助手**」。
+3. 新会话里输入 `/auto-lab-report` 开始；需要跑确定性脚本时，Agent 用新增的 **`auto_lab_report`** 工具。
+
+`auto_lab_report` 的 action：`environment`（解释器与依赖探测）、`probe_template`、`validate`、`render_docx`、`extract_metrics`、`extract_sysid`、`extract_media`、`compare_similarity`、`read_bar_chart`。它统一解析 Python、以会话目录（或 `dir`）为基准，返回 `ok / exit_code / summary / data`；`validate` 直接返回 `verdict` 与逐项 `checks`，不需要自己拼 `--draft` 等参数。完整示例见 `SKILL.md` 顶部。
+
+插件要求 DSH 0.3.0-rc.2 或同一兼容范围，并需要本机能找到带 `python-docx` 的 Python（也可用环境变量 `ALR_PYTHON` 指定）。插件只调用本仓库随包脚本，不上传数据。
+
+不想装插件时，仍可按下面方式把仓库当普通 skill 使用（但没有 `auto_lab_report` 工具）：
+
+## 不装插件：手动三步
 
 ```bash
 # 1. 放到你的 harness 的技能目录（以 dsh 为例）
@@ -95,6 +109,8 @@ python demo/run_demo.py
 | `templates/` | 报告骨架、指标卡片、评分点清单、运行记录、句式库 |
 | `references/` | 运行环境适配、差异仲裁协议、归因假设库、禁用词表、来源质量、失败模式 |
 | `scripts/` | 9 个脚本：探测模板 / 抽指标 / 读柱图 / 渲染 docx / 门禁 / 相似度 / 自测 |
+| `index.js` | DSH Host 插件入口：注册技能与 `auto_lab_report` 工具 |
+| `package.json` / `cordis.patch.yml` | DSH bundle 清单与插件行；`locale/`、`icon.svg` 为插件页显示资源 |
 | `examples/` | 一份完整示范（虚构值），只可参考结构与句式 |
 | `demo/` | 一条命令跑通全链路，看它实际产出什么 |
 

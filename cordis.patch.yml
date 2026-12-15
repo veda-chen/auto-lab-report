@@ -1,0 +1,4 @@
+- insert:
+    - id: auto-lab-report
+      name: dsh-auto-lab-report
+      config: {}

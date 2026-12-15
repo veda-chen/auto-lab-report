@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Lab report assistant",
+    "description": "Turn a lab guide, raw data, and a course template into a sourced engineering lab-report draft in DSH. Bundles the auto-lab-report skill and the auto_lab_report tool for template probing, three-state validation, DOCX rendering, metric extraction, and chart reading. Runs locally with your files and Python; it does not upload data, guarantee physical correctness, or replace your own checking, independent review, or personal details."
+  }
+}
