@@ -369,8 +369,8 @@ assert smJ["读图闭合"] == "NEEDS_FIXES", smJ["读图闭合"]
 dupcard = TMP / "card_dup_readoff.md"
 ctext = (EX / "指标卡片.md").read_text(encoding="utf-8")
 ctext = ctext.replace(
-    "| 图 1 | 超调量 | 12.5 | % | 2 位有效数字 | 阶跃响应峰值；上升时间与调节时间由 L1 脚本计算，不读图 |",
-    "| 图 1 | 超调量 | 12.5 | % | 2 位有效数字 | 阶跃响应峰值；上升时间与调节时间由 L1 脚本计算，不读图 |\n"
+    "| 图 1 | 超调量 | 12.5 | % | 3 位有效数字 | 阶跃响应峰值；上升时间与调节时间由 L1 脚本计算，不读图 |",
+    "| 图 1 | 超调量 | 12.5 | % | 3 位有效数字 | 阶跃响应峰值；上升时间与调节时间由 L1 脚本计算，不读图 |\n"
     "| 图 3 | 峰值电压 | 12.5 | V | 2 位有效数字 | 阶跃峰值 |",
 )
 dupcard.write_text(ctext, encoding="utf-8")
@@ -390,5 +390,32 @@ repK2, codeK2 = run_validate(**{**base, "card": str(okcard)})
 smK2 = status_map(repK2)
 print("K 复核后:", smK2["读图数值雷同"], "总体:", repK2["verdict"])
 assert smK2["读图数值雷同"] == "PASS", smK2["读图数值雷同"]
+
+# ---------- L. 回归：.docx 复用、子标题范围、末行、代码块、编号 ----------
+sys.path.insert(0, str(ROOT / "scripts"))
+import validate as V  # noqa: E402
+import render_docx as R  # noqa: E402
+import extract_metrics as EM  # noqa: E402
+
+reuse_docx = TMP / "reuse_source.docx"
+rd = docx.Document()
+reuse_sentence = "这一段文字来自预习报告并在结果章节原样复现，长度明显超过二十个字。"
+rd.add_paragraph(reuse_sentence)
+rd.save(str(reuse_docx))
+rr = V.check_reuse("## 总结\n\n" + reuse_sentence + "\n\n收尾的一行。\n", [str(reuse_docx)], ["总结"])
+assert rr.status == "NEEDS_FIXES", rr.details
+assert V.check_placeholders("## 存疑层\n\n### Q1 温度\n\n【待补】缺温度数据\n").status == "PASS"
+assert V.check_logic(
+    "## 3. 总结\n\n### 3.1 结论\n\n<!--P1-->\n这一段完全没有证据。\n",
+    {"逻辑闭环": "测试确认"},
+).status == "NEEDS_FIXES"
+blocks = list(R.parse_blocks("正文\n```python\n# 这是代码注释\nx = 1\n```\n1. 第一步\n2. 第二步\n"))
+assert [b[0] for b in blocks] == ["para", "code", "code", "para", "para"], blocks
+assert blocks[-1][1] == "2. 第二步"
+tt = [10.0 + i * 0.01 for i in range(1001)]
+yy = [1 - math.exp(-(x - 10.0) / 0.2) for x in tt]
+mm = EM.compute(tt, yy, 1.0, 0.02, 0.1, 0.9, 1.0)
+assert abs(mm["t_origin"] - 10.0) < 1e-9 and abs(mm["t_end"] - 10.0) < 1e-6, (mm["t_origin"], mm["t_end"])
+print("L 回归：.docx 复用/子标题/末行/代码块/时间原点通过")
 
 print("\n全部断言通过")

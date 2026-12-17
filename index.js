@@ -8,14 +8,14 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 export const name = 'auto-lab-report';
-export const inject = ['tools', 'skills', 'workingDirectory', 'sessionProjections'];
+export const inject = ['tools', 'skills', 'workingDirectory', 'sandboxPolicy', 'sandbox'];
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = path.join(ROOT, 'scripts');
@@ -65,6 +65,30 @@ const STAGE_FOR_ACTION = {
 
 let cachedPython;
 
+const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+let runtimeSettings = { timeoutMs: DEFAULT_TIMEOUT_MS, maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES };
+let configuredPython;
+
+/** Child processes get a small allow-listed environment, never the Host's credentials or tokens. */
+const CHILD_ENV_KEYS = [
+  'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC',
+  'TEMP', 'TMP', 'TMPDIR', 'USERPROFILE', 'HOME', 'HOMEDRIVE', 'HOMEPATH',
+  'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)',
+  'OS', 'PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS', 'LANG', 'LC_ALL', 'LC_CTYPE',
+];
+
+function buildChildEnv() {
+  const env = {};
+  const allowed = new Set(CHILD_ENV_KEYS.map((key) => key.toLowerCase()));
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && allowed.has(key.toLowerCase())) env[key] = value;
+  }
+  env.PYTHONUTF8 = '1';
+  env.PYTHONIOENCODING = 'utf-8';
+  return env;
+}
+
 // ---------------------------------------------------------------------------
 // Skill registration
 // ---------------------------------------------------------------------------
@@ -92,11 +116,17 @@ function loadSkill() {
 
 function runProcess(command, argv, { cwd, signal } = {}) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? Object.assign(new Error('auto_lab_report aborted'), { name: 'AbortError' }));
+      return;
+    }
+    const timeoutMs = runtimeSettings.timeoutMs;
+    const maxOutputBytes = runtimeSettings.maxOutputBytes;
     let child;
     try {
       child = spawn(command, argv, {
         cwd,
-        env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
+        env: buildChildEnv(),
         windowsHide: true,
         signal,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -107,13 +137,66 @@ function runProcess(command, argv, { cwd, signal } = {}) {
     }
     let stdout = '';
     let stderr = '';
+    let outputBytes = 0;
+    let failure = null;
+    let settled = false;
+    let timer;
+    const fail = (error) => {
+      if (settled || failure) return;
+      failure = error;
+      try { child.kill(); } catch { /* already gone */ }
+    };
+    const finishReject = (error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      reject(error);
+    };
+    const finishResolve = (value) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(value);
+    };
+    function onAbort() {
+      const reason = signal?.reason;
+      fail(reason instanceof Error ? reason : Object.assign(new Error('auto_lab_report aborted'), { name: 'AbortError' }));
+    }
+    timer = setTimeout(() => {
+      fail(Object.assign(new Error(`auto_lab_report: 子进程超过 ${timeoutMs} ms 超时，已终止：${command}`), {
+        code: 'AUTO_LAB_REPORT_TIMEOUT',
+      }));
+    }, timeoutMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    const collect = (chunk, isStdout) => {
+      if (settled || failure) return;
+      outputBytes += Buffer.byteLength(chunk, 'utf8');
+      if (outputBytes > maxOutputBytes) {
+        fail(Object.assign(
+          new Error(`auto_lab_report: 子进程输出超过 ${maxOutputBytes} 字节上限，已终止：${command}`),
+          { code: 'AUTO_LAB_REPORT_OUTPUT_LIMIT' },
+        ));
+        return;
+      }
+      if (isStdout) stdout += chunk;
+      else stderr += chunk;
+    };
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => { stdout += chunk; });
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
-    child.on('error', (error) => reject(error));
+    child.stdout.on('data', (chunk) => collect(chunk, true));
+    child.stderr.on('data', (chunk) => collect(chunk, false));
+    child.on('error', (error) => {
+      finishReject(failure ?? error);
+    });
     child.on('close', (code, sig) => {
-      resolve({ exitCode: typeof code === 'number' ? code : -1, stdout, stderr, signal: sig });
+      if (failure) {
+        finishReject(failure);
+        return;
+      }
+      finishResolve({ exitCode: typeof code === 'number' ? code : -1, stdout, stderr, signal: sig });
     });
   });
 }
@@ -123,16 +206,18 @@ function pythonCandidates() {
   const add = (value) => {
     if (typeof value === 'string' && value.trim() && !out.includes(value)) out.push(value);
   };
+  add(configuredPython);
   add(process.env.ALR_PYTHON);
   const exe = process.platform === 'win32' ? 'python.exe' : 'python3';
+  const rels = process.platform === 'win32' ? [exe] : [path.join('bin', exe), exe];
   if (process.env.DSH_HOME) {
-    add(path.join(process.env.DSH_HOME, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', exe));
+    for (const rel of rels) add(path.join(process.env.DSH_HOME, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', rel));
   }
-  add(path.join(os.homedir(), '.dsh', 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', exe));
+  for (const rel of rels) add(path.join(os.homedir(), '.dsh', 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', rel));
   if (process.resourcesPath) {
-    add(path.join(process.resourcesPath, 'runtime', 'primary-runtime', 'dependencies', 'python', exe));
+    for (const rel of rels) add(path.join(process.resourcesPath, 'runtime', 'primary-runtime', 'dependencies', 'python', rel));
   }
-  add(path.join(path.dirname(process.execPath), 'resources', 'runtime', 'primary-runtime', 'dependencies', 'python', exe));
+  for (const rel of rels) add(path.join(path.dirname(process.execPath), 'resources', 'runtime', 'primary-runtime', 'dependencies', 'python', rel));
   add('python3');
   add('python');
   return out;
@@ -141,7 +226,7 @@ function pythonCandidates() {
 const PY_PROBE = [
   'import json, sys',
   'mods = {}',
-  'for m in ("docx", "pandas", "numpy", "openpyxl", "matplotlib"):',
+  'for m in ("docx", "PIL", "pandas", "numpy", "openpyxl", "matplotlib"):',
   '    try:',
   '        mod = __import__(m)',
   '        mods[m] = getattr(mod, "__version__", "") or "present"',
@@ -166,6 +251,8 @@ async function probePython(command, signal) {
 async function resolvePython(signal) {
   if (cachedPython) return cachedPython;
   const attempts = [];
+  let partial = null;
+  const preferred = ['docx', 'PIL', 'pandas', 'numpy', 'openpyxl'];
   for (const candidate of pythonCandidates()) {
     if ((path.isAbsolute(candidate) || candidate.includes(path.sep)) && !existsSync(candidate)) {
       attempts.push(`${candidate}: 不存在`);
@@ -180,13 +267,23 @@ async function resolvePython(signal) {
       continue;
     }
     if (info && info.modules && info.modules.docx) {
-      cachedPython = { command: candidate, info };
-      return cachedPython;
+      const missing = preferred.filter((name) => !info.modules[name]);
+      if (missing.length === 0) {
+        cachedPython = { command: candidate, info };
+        return cachedPython;
+      }
+      if (!partial) partial = { command: candidate, info };
+      attempts.push(`${candidate}: 可运行但缺 ${missing.join('/')}`);
+      continue;
     }
     attempts.push(`${candidate}: ${info ? '可运行但缺 python-docx' : '不可用'}`);
   }
+  if (partial) {
+    cachedPython = partial;
+    return cachedPython;
+  }
   const error = new Error(
-    'auto_lab_report: 找不到带 python-docx 的 Python 解释器。可以设置环境变量 ALR_PYTHON 指向它。已尝试：'
+    'auto_lab_report: 找不到带 python-docx 的 Python 解释器。可以用 Config.python 或环境变量 ALR_PYTHON 指向它。已尝试：'
       + attempts.join('；'),
   );
   error.attempts = attempts;
@@ -307,6 +404,7 @@ const TOOL_DESCRIPTION = [
   '运行 auto-lab-report 技能自带的确定性脚本（不自己拼 python 命令）。先按 SKILL.md 的阶段流程决定下一步。',
   'action 选择动作；dir 是所有相对路径的基准，默认是 Session 工作目录。',
   '返回结构化结果：ok/exit_code/summary/data。脚本退出码 1（NEEDS_FIXES）或 2（UNVERIFIED）是有效结论，不是工具调用失败。',
+  '遵循当前会话沙箱：read-only 拒绝写盘动作；受限模式的所有路径必须在工作区或额外可写根内，子进程默认 120 秒超时、输出上限 8 MiB。',
   '常用：environment；probe_template（template）；validate（dir，默认文件名见字段）；render_docx（template）；extract_metrics；extract_sysid（mode）；extract_media；compare_similarity；read_bar_chart。',
 ].join(' ');
 
@@ -390,7 +488,89 @@ const PARAMETERS = {
 // Actions
 // ---------------------------------------------------------------------------
 
-async function resolveBase(ctx, exec, dirArg) {
+const WRITE_ACTIONS = new Set(['probe_template', 'render_docx', 'extract_media']);
+
+/** Declared path-bearing tool fields, checked against the session's sandbox policy. */
+const PATH_FIELDS_BY_ACTION = {
+  probe_template: ['template', 'out'],
+  validate: ['draft', 'card', 'rubric', 'selfcheck', 'review', 'docx', 'format_baseline', 'baseline', 'reuse_source'],
+  render_docx: ['template', 'draft', 'out'],
+  extract_metrics: ['input'],
+  extract_sysid: ['input', 'file', 'velpos', 'cmd', 'dc_velpos', 'bode'],
+  extract_media: ['docx', 'out', 'manifest'],
+  compare_similarity: ['draft', 'baseline'],
+  read_bar_chart: ['image'],
+};
+
+function allowedRoots(policy) {
+  if (policy.mode === 'danger-full-access') return null;
+  const roots = [path.resolve(policy.workspaceRoot)];
+  for (const root of policy.additionalWritableRoots ?? []) roots.push(path.resolve(root));
+  return roots;
+}
+
+function realishPath(target) {
+  let current = path.resolve(target);
+  const tail = [];
+  while (!existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    tail.unshift(path.basename(current));
+    current = parent;
+  }
+  try {
+    current = realpathSync.native(current);
+  } catch {
+    try { current = realpathSync(current); } catch { /* keep the lexical path */ }
+  }
+  return tail.length ? path.join(current, ...tail) : current;
+}
+
+function isInsideRoot(root, candidate) {
+  const normalize = (value) => (process.platform === 'win32' ? value.toLowerCase() : value);
+  const relative = path.relative(normalize(root), normalize(candidate));
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+function assertInsideRoots(target, roots, label) {
+  if (roots === null) return;
+  const resolved = realishPath(target);
+  if (!roots.some((root) => isInsideRoot(root, resolved))) {
+    throw new Error(`auto_lab_report: ${label} 越出当前会话的可写边界：${target}`);
+  }
+}
+
+function assertDeclaredPaths(action, args, base, roots) {
+  if (roots === null) return;
+  for (const field of PATH_FIELDS_BY_ACTION[action] ?? []) {
+    const value = args[field];
+    if (typeof value === 'string' && value.trim()) {
+      assertInsideRoots(path.resolve(base, value), roots, `${field}`);
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === 'string' && item.trim()) {
+          assertInsideRoots(path.resolve(base, item), roots, `${field}[]`);
+        }
+      }
+    }
+  }
+}
+
+function assertRawArgvPaths(rawArgv, base, roots) {
+  if (roots === null) return;
+  for (const token of rawArgv) {
+    let value = null;
+    if (token.startsWith('--')) {
+      const eq = token.indexOf('=');
+      if (eq >= 0) value = token.slice(eq + 1);
+    } else if (!token.startsWith('-')) {
+      value = token;
+    }
+    if (value) assertInsideRoots(path.resolve(base, value), roots, 'args');
+  }
+}
+
+async function resolveBase(ctx, exec, dirArg, roots) {
   if (!exec.agent) throw new Error('auto_lab_report 需要在一个 Agent Session 中调用');
   let sessionDir;
   try {
@@ -404,7 +584,17 @@ async function resolveBase(ctx, exec, dirArg) {
     base = path.isAbsolute(dirArg) ? path.normalize(dirArg) : path.resolve(sessionDir, dirArg);
   }
   if (!existsSync(base)) throw new Error(`auto_lab_report: 工作目录不存在：${base}`);
+  assertInsideRoots(base, roots, 'dir');
   return base;
+}
+
+async function runScriptArgv(rt, argv, cwd) {
+  let full = [rt.command, ...argv];
+  if (rt.policy.mode !== 'danger-full-access') {
+    const confined = await rt.ctx.sandbox.confine(full, { ...rt.policy, mode: rt.policy.mode }, rt.exec.signal);
+    full = confined.argv;
+  }
+  return runProcess(full[0], full.slice(1), { cwd, signal: rt.exec.signal });
 }
 
 function result(action, exitCode, extra = {}) {
@@ -443,10 +633,10 @@ async function probeTemplateAction(py, args, base, exec) {
   const out = stringArg(args, 'out', '格式基线.md');
   const script = path.join(SCRIPTS, 'probe_template.py');
   const argv = ['-X', 'utf8', script, '--template', template, '--out', out];
-  const r = await runProcess(py.command, argv, { cwd: base, signal: exec.signal });
+  const r = await runScriptArgv(py, argv, base);
   let data;
   if (r.exitCode !== 2) {
-    const j = await runProcess(py.command, ['-X', 'utf8', script, '--template', template, '--json'], { cwd: base, signal: exec.signal });
+    const j = await runScriptArgv(py, ['-X', 'utf8', script, '--template', template, '--json'], base);
     if (j.exitCode === 0) data = parseJsonText(j.stdout);
   }
   const outAbs = path.resolve(base, out);
@@ -485,7 +675,7 @@ async function validateAction(py, args, base, exec) {
   pushList(argv, '--reuse-forbid', stringListArg(args, 'reuse_forbid'));
   argv.push('--json');
 
-  const r = await runProcess(py.command, argv, { cwd: base, signal: exec.signal });
+  const r = await runScriptArgv(py, argv, base);
   const parsed = parseJsonText(r.stdout);
   let summary;
   let data;
@@ -528,7 +718,7 @@ async function renderDocxAction(py, args, base, exec) {
   pushOpt(argv, '--toc-anchor', stringArg(args, 'toc_anchor'));
   pushOpt(argv, '--body-anchor', stringArg(args, 'body_anchor'));
 
-  const r = await runProcess(py.command, argv, { cwd: base, signal: exec.signal });
+  const r = await runScriptArgv(py, argv, base);
   const outAbs = path.resolve(base, out);
   const artifacts = existsSync(outAbs) ? [outAbs] : [];
   return result('render_docx', r.exitCode, {
@@ -554,7 +744,7 @@ async function extractMetricsAction(py, args, base, exec) {
   pushOpt(argv, '--rise-high', numberArg(args, 'rise_high'));
   argv.push('--json');
 
-  const r = await runProcess(py.command, argv, { cwd: base, signal: exec.signal });
+  const r = await runScriptArgv(py, argv, base);
   const data = parseJsonText(r.stdout);
   let summary;
   if (data && data.results && typeof data.results === 'object') {
@@ -602,7 +792,7 @@ async function extractSysidAction(py, args, base, exec) {
   }
   argv.push('--json');
 
-  const r = await runProcess(py.command, argv, { cwd: base, signal: exec.signal });
+  const r = await runScriptArgv(py, argv, base);
   const data = parseJsonText(r.stdout);
   let summary;
   if (data && data.result && typeof data.result === 'object') {
@@ -625,7 +815,7 @@ async function extractMediaAction(py, args, base, exec) {
   const manifest = stringArg(args, 'manifest');
   const argv = ['-X', 'utf8', path.join(SCRIPTS, 'extract_media.py'), '--docx', docx, '--out', out];
   pushOpt(argv, '--manifest', manifest);
-  const r = await runProcess(py.command, argv, { cwd: base, signal: exec.signal });
+  const r = await runScriptArgv(py, argv, base);
   const m = /已抽出\s+(\d+)\s+张图/.exec(r.stdout);
   const count = m ? Number(m[1]) : undefined;
   const outAbs = path.resolve(base, out);
@@ -650,7 +840,7 @@ async function compareSimilarityAction(py, args, base, exec) {
   const argv = ['-X', 'utf8', path.join(SCRIPTS, 'compare_similarity.py'), '--draft', draft];
   pushList(argv, '--baseline', baselines);
   argv.push('--json');
-  const r = await runProcess(py.command, argv, { cwd: base, signal: exec.signal });
+  const r = await runScriptArgv(py, argv, base);
   const data = parseJsonText(r.stdout);
   const summary = data
     ? `相似度检查：${data.needs_revise ? '需改写' : '未超阈值'}（退出码 ${r.exitCode}）`
@@ -678,7 +868,7 @@ async function readBarChartAction(py, args, base, exec) {
   pushOpt(argv, '--sig', numberArg(args, 'sig'));
   if (args.no_subpixel === true) argv.push('--no-subpixel');
   if (args.no_calibrate === true) argv.push('--no-calibrate');
-  const r = await runProcess(py.command, argv, { cwd: base, signal: exec.signal });
+  const r = await runScriptArgv(py, argv, base);
   return result('read_bar_chart', r.exitCode, {
     summary: r.exitCode === 0 ? '读数完成，表格见 stdout（登记进指标卡片时保留分辨率与校准偏移）。' : `读图脚本退出码 ${r.exitCode}。`,
     stdout: joinOutput(r.stdout),
@@ -691,7 +881,7 @@ async function rawAction(py, action, rawArgv, base, exec) {
   let argv = [...rawArgv];
   if (JSON_ACTIONS.has(action) && !argv.includes('--json')) argv.push('--json');
   const script = path.join(SCRIPTS, SCRIPTS_BY_ACTION[action]);
-  const r = await runProcess(py.command, ['-X', 'utf8', script, ...argv], { cwd: base, signal: exec.signal });
+  const r = await runScriptArgv(py, ['-X', 'utf8', script, ...argv], base);
   let data;
   if (JSON_ACTIONS.has(action) || argv.includes('--json')) data = parseJsonText(r.stdout);
   const summary = data && data.verdict ? `总体结论：${data.verdict}` : `${action} 原始参数调用退出码 ${r.exitCode}`;
@@ -708,16 +898,32 @@ async function runAction(ctx, args, exec) {
   const action = args.action;
   if (typeof action !== 'string' || !ACTIONS.includes(action)) argError(`action 必须是 ${ACTIONS.join('|')} 之一`);
 
+  if (!exec.agent || !exec.agent.session) throw new Error('auto_lab_report 需要一个真实的 Agent Session');
+  const session = exec.agent.session;
+  if (typeof ctx.workingDirectory.host === 'function' && ctx.workingDirectory.host(session)) {
+    throw new Error('auto_lab_report 只支持本机执行宿主；当前会话的工作目录在远端/容器宿主上，不能在 Host 本机代替运行。');
+  }
   if (action === 'environment') return environmentAction(exec);
 
-  const base = await resolveBase(ctx, exec, args.dir);
-  const py = await resolvePython(exec.signal);
+  const policy = ctx.sandboxPolicy.resolve({ session });
+  const roots = allowedRoots(policy);
+  if (WRITE_ACTIONS.has(action) && policy.mode === 'read-only') {
+    throw new Error(`auto_lab_report: 当前会话是只读（read-only）模式，不能执行写盘动作 ${action}。`);
+  }
+  const base = await resolveBase(ctx, exec, args.dir, roots);
 
   if (Array.isArray(args.args)) {
     if (!SCRIPTS_BY_ACTION[action]) argError(`${action} 不接受 args 原始参数`);
-    return rawAction(py, action, args.args, base, exec);
+    if (policy.mode === 'read-only' && WRITE_ACTIONS.has(action)) {
+      throw new Error(`auto_lab_report: 当前会话是只读（read-only）模式，不能执行写盘动作 ${action}。`);
+    }
+    assertRawArgvPaths(args.args, base, roots);
+    const runtimePy = { ...(await resolvePython(exec.signal)), ctx, policy, exec };
+    return rawAction(runtimePy, action, args.args, base, exec);
   }
 
+  assertDeclaredPaths(action, args, base, roots);
+  const py = { ...(await resolvePython(exec.signal)), ctx, policy, exec };
   switch (action) {
     case 'probe_template': return probeTemplateAction(py, args, base, exec);
     case 'validate': return validateAction(py, args, base, exec);
@@ -798,6 +1004,18 @@ const projectionObjectSchema = {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw new Error('autoLabReport projection expects an object');
     }
+    if (value.lastAction !== null && typeof value.lastAction !== 'string') {
+      throw new Error('autoLabReport projection: lastAction must be a string or null');
+    }
+    if (typeof value.lastSeq !== 'number' || !Number.isFinite(value.lastSeq)) {
+      throw new Error('autoLabReport projection: lastSeq must be a finite number');
+    }
+    if (!value.evidence || typeof value.evidence !== 'object' || Array.isArray(value.evidence)) {
+      throw new Error('autoLabReport projection: evidence must be an object');
+    }
+    if (value.gate !== null && (typeof value.gate !== 'object' || Array.isArray(value.gate))) {
+      throw new Error('autoLabReport projection: gate must be an object or null');
+    }
     return value;
   },
 };
@@ -806,10 +1024,24 @@ function emptyProjectionState() {
   return { lastAction: null, lastSeq: -1, evidence: {}, gate: null };
 }
 
+function isFileMutationResult(event) {
+  if (!event || event.type !== 'tool/result' || !event.data) return false;
+  if (event.data.message && event.data.message.isError === true) return false;
+  const meta = event.data.meta;
+  if (!meta || typeof meta !== 'object') return false;
+  // write results carry operation/path; edit and apply_patch carry non-empty diffs.
+  return typeof meta.operation === 'string' || (Array.isArray(meta.diffs) && meta.diffs.length > 0);
+}
+
 function foldProjectionEvent(state, event) {
   if (!event || event.type !== 'tool/result') return state;
   const meta = event.data && event.data.meta && event.data.meta.autoLabReport;
-  if (!meta || typeof meta !== 'object' || typeof meta.action !== 'string') return state;
+  if (!meta || typeof meta !== 'object' || typeof meta.action !== 'string') {
+    if (state.gate && !state.gate.invalid && state.gate.stale !== true && isFileMutationResult(event)) {
+      return { ...state, gate: { ...state.gate, stale: true } };
+    }
+    return state;
+  }
   const action = meta.action;
   const stage = STAGE_FOR_ACTION[action];
   const seq = typeof event.seq === 'number' ? event.seq : state.lastSeq;
@@ -838,6 +1070,7 @@ function foldProjectionEvent(state, event) {
           : { PASS: 0, NEEDS_FIXES: 0, UNVERIFIED: 0 },
         issues: Array.isArray(meta.gate.issues) ? meta.gate.issues : [],
         seq,
+        stale: false,
       };
     } else {
       // A later validate without a parseable result must replace the old gate,
@@ -849,14 +1082,32 @@ function foldProjectionEvent(state, event) {
         seq,
         invalid: true,
         exit_code: Number(meta.exit_code) || 0,
+        stale: false,
       };
     }
+  } else if (
+    state.gate && !state.gate.invalid && state.gate.stale !== true
+    && WRITE_ACTIONS.has(action)
+  ) {
+    // Writing the docx/baseline/media after a gate makes that gate a snapshot of
+    // an older state. Read-only actions after validate no longer invalidate it.
+    gate = { ...state.gate, stale: true };
   }
 
   return { ...state, lastAction: action, lastSeq: seq, evidence, gate };
 }
 
-export async function apply(ctx) {
+function positiveNumber(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.floor(number) : fallback;
+}
+
+export async function apply(ctx, config = {}) {
+  runtimeSettings = {
+    timeoutMs: positiveNumber(config?.timeoutMs ?? process.env.ALR_TIMEOUT_MS, DEFAULT_TIMEOUT_MS),
+    maxOutputBytes: positiveNumber(config?.maxOutputBytes ?? process.env.ALR_MAX_OUTPUT_BYTES, DEFAULT_MAX_OUTPUT_BYTES),
+  };
+  configuredPython = typeof config?.python === 'string' && config.python.trim() ? config.python.trim() : undefined;
   const skill = loadSkill();
   ctx.skills.register({
     name: SKILL_NAME,
@@ -897,16 +1148,19 @@ export async function apply(ctx) {
     },
   });
 
-  await ctx.sessionProjections.register({
-    key: PROJECTION_KEY,
-    stateSchema: projectionObjectSchema,
-    stateVersion: 1,
-    init: () => emptyProjectionState(),
-    apply: foldProjectionEvent,
-    wire: {
-      viewSchema: projectionObjectSchema,
-      view: (state) => state,
-      summary: false,
-    },
-  });
+  const projections = typeof ctx.get === 'function' ? ctx.get('sessionProjections') : undefined;
+  if (projections) {
+    await projections.register({
+      key: PROJECTION_KEY,
+      stateSchema: projectionObjectSchema,
+      stateVersion: 2,
+      init: () => emptyProjectionState(),
+      apply: foldProjectionEvent,
+      wire: {
+        viewSchema: projectionObjectSchema,
+        view: (state) => state,
+        summary: false,
+      },
+    });
+  }
 }

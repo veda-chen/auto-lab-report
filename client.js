@@ -28,12 +28,11 @@ window.__ModuleLoader__.load({
       'verdict.pass': '通过',
       'verdict.fix': '待修',
       'verdict.unverified': '未验证',
-      'verdict.invalid': '无效',
       'progress': '工具证据 {done}/{total}',
       'gate.title': '最近门禁',
       'gate.none': '还没有运行 validate。',
       'gate.invalid': '最近一次 validate 没有可解析的结果（退出码 {exit}）。',
-      'gate.stale': '这条门禁早于之后的一次工具调用；请重新运行 validate。',
+      'gate.stale': '这次校验之后报告文件或输出被修改过；请重新运行 validate。',
       'gate.scope': '只代表最近一次 validate 的结果，不代表当前文件。',
       'gate.staleBadge': '待复核',
       'counts': '通过 {pass} · 未验证 {unverified} · 待修 {fix}',
@@ -42,8 +41,6 @@ window.__ModuleLoader__.load({
       'fix.title': '待修项',
       'fix.none': '无待修项。',
       'detailsMore': '另有 {count} 条，见完整校验结果。',
-      'expand': '展开实验报告进展',
-      'collapse': '收起实验报告进展',
     };
 
     const en = {
@@ -61,12 +58,11 @@ window.__ModuleLoader__.load({
       'verdict.pass': 'Pass',
       'verdict.fix': 'Needs fixes',
       'verdict.unverified': 'Unverified',
-      'verdict.invalid': 'Invalid',
       'progress': 'Tool evidence {done}/{total}',
       'gate.title': 'Latest gate',
       'gate.none': 'validate has not been run yet.',
       'gate.invalid': 'The latest validate produced no parseable result (exit {exit}).',
-      'gate.stale': 'This gate is older than a later tool call; run validate again.',
+      'gate.stale': 'Report files or output changed after this validation; run validate again.',
       'gate.scope': 'Shows the latest validate result only, not the current files.',
       'gate.staleBadge': 'Recheck',
       'counts': '{pass} passed · {unverified} unverified · {fix} needs fixes',
@@ -75,8 +71,6 @@ window.__ModuleLoader__.load({
       'fix.title': 'Needs fixes',
       'fix.none': 'No fix items.',
       'detailsMore': '{count} more item(s) in the full validation result.',
-      'expand': 'Expand lab report progress',
-      'collapse': 'Collapse lab report progress',
     };
 
     const STEPS = [
@@ -90,10 +84,10 @@ window.__ModuleLoader__.load({
     // Geometry and surfaces follow the host TodoPanel/GoalBar dock cards:
     // the same composer width formula, cap and stack gap (the stack owns spacing).
     const CSS = [
-      '.alr-report-dock{box-sizing:border-box;flex:none;overflow:hidden;margin:0 auto;width:calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset));max-width:calc(var(--dsh-composer-card-max-width) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset));border:0;--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5;}',
+      '.alr-report-dock{box-sizing:border-box;flex:none;overflow:hidden;margin:0 auto;width:calc(100% - var(--dsh-composer-side-clearance,0px) - var(--dsh-composer-side-clearance,0px) - var(--dsh-composer-dock-inset,0px) - var(--dsh-composer-dock-inset,0px) - var(--dsh-composer-dock-inset,0px) - var(--dsh-composer-dock-inset,0px));max-width:calc(var(--dsh-composer-card-max-width,720px) - var(--dsh-composer-dock-inset,0px) - var(--dsh-composer-dock-inset,0px) - var(--dsh-composer-dock-inset,0px) - var(--dsh-composer-dock-inset,0px));border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1));backdrop-filter:var(--dsw-menu-backdrop-filter,none);box-shadow:var(--dsw-elevation-panel,none);color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5;}',
       '.alr-report-head{display:flex;align-items:center;gap:10px;width:100%;padding:6px 12px;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;text-align:left;}',
       '.alr-report-head:hover{background:var(--dsw-alias-bg-layer-2);}',
-      '.alr-report-head:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px;border-radius:var(--dsw-radius-lg);}',
+      '.alr-report-head:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px;border-radius:var(--dsw-radius-lg,12px);}',
       '.alr-report-title{flex:none;font-size:13px;line-height:24px;font-weight:500;}',
       '.alr-report-progress{flex:1 1 auto;min-width:0;overflow:hidden;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;text-overflow:ellipsis;white-space:nowrap;}',
       '.alr-report-verdict{flex:none;padding:1px 7px;border:1px solid currentColor;border-radius:999px;font-size:11px;font-weight:600;letter-spacing:.02em;}',
@@ -107,14 +101,16 @@ window.__ModuleLoader__.load({
       '.alr-report-list{display:grid;gap:6px;margin:0 0 8px;padding:0;list-style:none;}',
       '.alr-report-row{display:flex;align-items:center;gap:10px;font-size:13px;line-height:20px;}',
       '.alr-report-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-state-idle-primary);}',
-      '.alr-report-row[data-kind="done"] .alr-report-dot{background:var(--dsw-alias-state-success-primary);}',
-      '.alr-report-row[data-kind="unverified"] .alr-report-dot{background:var(--dsw-alias-state-warn-primary);}',
-      '.alr-report-row[data-kind="fix"] .alr-report-dot{background:var(--dsw-alias-state-error-primary);}',
-      '.alr-report-row[data-kind="attention"] .alr-report-dot{background:var(--dsw-alias-state-warn-primary);}',
+      '.alr-report-step[data-kind="done"] .alr-report-dot{background:var(--dsw-alias-state-success-primary);}',
+      '.alr-report-step[data-kind="unverified"] .alr-report-dot{background:var(--dsw-alias-state-warn-primary);}',
+      '.alr-report-step[data-kind="fix"] .alr-report-dot{background:var(--dsw-alias-state-error-primary);}',
+      '.alr-report-step[data-kind="attention"] .alr-report-dot{background:var(--dsw-alias-state-warn-primary);}',
+      '.alr-report-step[data-kind="stale"] .alr-report-dot{background:var(--dsw-alias-state-warn-primary);opacity:.55;}',
       '.alr-report-stepstate{margin-left:auto;color:var(--dsw-alias-label-secondary);}',
-      '.alr-report-row[data-kind="unverified"] .alr-report-stepstate{color:var(--dsw-alias-state-warn-primary);}',
-      '.alr-report-row[data-kind="fix"] .alr-report-stepstate{color:var(--dsw-alias-state-error-primary);}',
-      '.alr-report-reason{margin:-4px 0 2px 17px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;word-break:break-word;}',
+      '.alr-report-step[data-kind="unverified"] .alr-report-stepstate{color:var(--dsw-alias-state-warn-primary);}',
+      '.alr-report-step[data-kind="fix"] .alr-report-stepstate{color:var(--dsw-alias-state-error-primary);}',
+      '.alr-report-step[data-kind="stale"] .alr-report-stepstate{color:var(--dsw-alias-state-warn-primary);}',
+      '.alr-report-reason{margin:2px 0 0 17px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;word-break:break-word;}',
       '.alr-report-section{margin-top:8px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l1);}',
       '.alr-report-sectionhead{display:flex;align-items:center;gap:8px;font-weight:600;}',
       '.alr-report-counts{margin:2px 0 4px;color:var(--dsw-alias-label-secondary);}',
@@ -139,7 +135,7 @@ window.__ModuleLoader__.load({
       const gate = state && state.gate;
       if (!gate || typeof gate !== 'object') return 'none';
       if (gate.invalid === true) return 'invalid';
-      if (typeof gate.seq === 'number' && typeof state.lastSeq === 'number' && state.lastSeq > gate.seq) return 'stale';
+      if (gate.stale === true) return 'stale';
       if (gate.verdict === 'PASS') return 'pass';
       if (gate.verdict === 'NEEDS_FIXES') return 'fix';
       if (gate.verdict === 'UNVERIFIED') return 'unverified';
@@ -175,6 +171,13 @@ window.__ModuleLoader__.load({
       if (kind === 'done') return t('state.done');
       if (kind === 'pending') return t('state.pending');
       return t('state.attention');
+    }
+
+    function verdictLabel(t, verdict) {
+      if (verdict === 'PASS') return t('verdict.pass');
+      if (verdict === 'NEEDS_FIXES') return t('verdict.fix');
+      if (verdict === 'UNVERIFIED') return t('verdict.unverified');
+      return String(verdict || '');
     }
 
     function issueList(items, t) {
@@ -223,7 +226,7 @@ window.__ModuleLoader__.load({
           'data-verdict': gate.verdict,
           'data-stale': stale ? 'true' : 'false',
           title: stale ? t('gate.stale') : undefined,
-        }, String(gate.verdict))
+        }, verdictLabel(t, gate.verdict))
         : null;
 
       let gateSection;
@@ -242,7 +245,7 @@ window.__ModuleLoader__.load({
         gateSection = h('div', { className: 'alr-report-section' },
           h('div', { className: 'alr-report-sectionhead' },
             h('span', null, t('gate.title')),
-            h('span', { className: 'alr-report-verdict', 'data-verdict': gate.verdict }, String(gate.verdict || ''))),
+            h('span', { className: 'alr-report-verdict', 'data-verdict': gate.verdict }, verdictLabel(t, gate.verdict))),
           h('div', { className: 'alr-report-counts' }, t('counts', {
             pass: Number(counts.PASS) || 0,
             unverified: Number(counts.UNVERIFIED) || 0,
@@ -263,8 +266,8 @@ window.__ModuleLoader__.load({
           const reason = step.key !== 'gate' && kind === 'attention' && evidence && evidence.summary
             ? h('div', { className: 'alr-report-reason' }, String(evidence.summary))
             : null;
-          return h(React.Fragment, { key: step.key },
-            h('li', { className: 'alr-report-row', 'data-kind': kind },
+          return h('li', { key: step.key, className: 'alr-report-step', 'data-kind': kind },
+            h('div', { className: 'alr-report-row' },
               h('span', { className: 'alr-report-dot', 'aria-hidden': 'true' }),
               h('span', { className: 'alr-report-stepname' }, t(step.label)),
               h('span', { className: 'alr-report-stepstate' }, stepLabel(state, step.key, t))),

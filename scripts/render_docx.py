@@ -80,6 +80,14 @@ def parse_blocks(md: str):
             continue
         if line.startswith("<!--") and line.endswith("-->"):
             continue
+        if line.startswith("```"):
+            # Fenced code is literal text: never treat its # lines or list markers as Markdown.
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                yield ("code", lines[i])
+                i += 1
+            if i < len(lines):
+                i += 1  # closing fence
+            continue
         m = re.match(r"^(#{1,6})\s+(.*)$", line)
         if m:
             yield ("heading", min(len(m.group(1)), 3), m.group(2).strip())
@@ -102,9 +110,10 @@ def parse_blocks(md: str):
         if m:
             yield ("bullet", m.group(1).strip())
             continue
-        m = re.match(r"^\d+[.)、]\s+(.*)$", line)
+        m = re.match(r"^(\d+[.)、])\s+(.*)$", line)
         if m:
-            yield ("number", m.group(1).strip())
+            # Preserve the visible step number; a generic List Paragraph style does not.
+            yield ("para", f"{m.group(1)} {m.group(2).strip()}")
             continue
         yield ("para", line)
 
@@ -341,6 +350,10 @@ def build_elements(doc, blocks, draft_dir: Path, image_width_cm: float, warnings
             p = doc.add_paragraph()
             add_para_runs(p, block[1])
             created.append(p._p)
+        elif kind == "code":
+            p = doc.add_paragraph()
+            p.add_run(block[1])
+            created.append(p._p)
         elif kind in ("bullet", "number"):
             p = doc.add_paragraph()
             if set_style(p, LIST_STYLES) is None:
@@ -390,29 +403,73 @@ def detach(elements: list) -> None:
             parent.remove(el)
 
 
+def _all_paragraphs(doc):
+    """Body paragraphs plus paragraphs inside (possibly nested) tables."""
+    out = list(doc.paragraphs)
+
+    def walk_tables(tables):
+        for table in tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    out.extend(cell.paragraphs)
+                    walk_tables(cell.tables)
+
+    walk_tables(doc.tables)
+    return out
+
+
+def _replace_in_paragraph(p, pattern, value: str) -> bool:
+    """Replace the first match in-place without destroying unrelated run styles."""
+    runs = p.runs
+    if not runs:
+        return False
+    text = "".join(r.text or "" for r in runs)
+    m = pattern.search(text)
+    if not m:
+        return False
+    start, end = m.span()
+    spans = []
+    pos = 0
+    for r in runs:
+        n = len(r.text or "")
+        spans.append((pos, pos + n))
+        pos += n
+    si = next((i for i, (a, b) in enumerate(spans) if a <= start < b), None)
+    ei = next((i for i, (a, b) in enumerate(spans) if a < end <= b), None)
+    if si is None or ei is None:
+        return False
+    new_text = f"{m.group(1)}{value}　"
+    if si == ei:
+        old = runs[si].text or ""
+        so = start - spans[si][0]
+        eo = end - spans[si][0]
+        runs[si].text = old[:so] + new_text + old[eo:]
+    else:
+        old = runs[si].text or ""
+        runs[si].text = old[:start - spans[si][0]] + new_text
+        for j in range(si + 1, ei):
+            runs[j].text = ""
+        runs[ei].text = (runs[ei].text or "")[end - spans[ei][0]:]
+    return True
+
+
 def apply_front_fills(doc, front: dict[str, str], warnings: list[str]) -> list[str]:
-    """把 `key=value` 填进模板前置信息行里对应的下划线空位。"""
+    """把 `key=value` 填进模板前置信息行里对应的下划线空位（含表格）。"""
     done: list[str] = []
-    for p in doc.paragraphs:
+    done_keys: set[str] = set()
+    paragraphs = _all_paragraphs(doc)
+    for p in paragraphs:
         text = p.text or ""
         if not text.strip():
             continue
-        new = text
         for key, val in front.items():
-            if key not in new:
+            if key not in text:
                 continue
             pat = re.compile(rf"({re.escape(key)}\s*)[_＿]{{2,}}")
-            if pat.search(new):
-                new = pat.sub(lambda m: f"{m.group(1)}{val}　", new, count=1)
+            if _replace_in_paragraph(p, pat, val):
                 done.append(f"{key}={val}")
-        if new != text:
-            for r in list(p.runs):
-                r.text = ""
-            if p.runs:
-                p.runs[0].text = new
-            else:
-                p.add_run(new)
-    missing = [k for k in front if not any(k in d for d in done)]
+                done_keys.add(key)
+    missing = [k for k in front if k not in done_keys]
     if missing:
         warnings.append("前置信息行里没找到可填的空位：" + "、".join(missing))
     return done

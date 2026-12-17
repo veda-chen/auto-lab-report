@@ -139,8 +139,20 @@ def main(argv=None) -> int:
     bar_rgb = tuple(int(v) for v in args.bar_rgb.split(",")) if args.bar_rgb else None
     gl, bars = detect(args.image, region, bar_rgb)
 
+    if len(gl) < 2:
+        raise SystemExit("检测到的网格线少于 2 条，无法换算；请检查 --region 是否框住绘图区。")
     step_px = gl[1] - gl[0]
-    base = gl[-1] + step_px
+    # 有些绘图库会把 0 基线也画成灰线。若检测到的灰线数等于刻度数，
+    # 最后一条线就是 0；只有少一条刻度线时才需要向下外推一个刻度。
+    if len(gl) == len(ticks):
+        base = gl[-1]
+    elif len(gl) == len(ticks) - 1:
+        base = gl[-1] + step_px
+    else:
+        raise SystemExit(
+            f"检测到 {len(gl)} 条网格线，但 --ticks 给了 {len(ticks)} 个刻度。"
+            "请核对 --region 或补全/删去 --ticks 中未画的刻度。"
+        )
     top_val, bot_val = ticks[0], ticks[-1]
     px_val = (top_val - bot_val) / (base - gl[0])
 

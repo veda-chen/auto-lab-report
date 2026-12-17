@@ -84,6 +84,12 @@ def split_items(text: str) -> list[tuple[str | None, int, str]]:
 
 
 def sections(text: str) -> list[tuple[int, str, int, int]]:
+    """Return (level, title, start_line, end_line) with subtree-inclusive ranges.
+
+    A section runs until the next heading of the same or a higher level. This keeps
+    a ``###`` sub-heading inside its enclosing ``##`` section for checks such as
+    placeholder scope and conclusion coverage.
+    """
     lines = text.splitlines()
     heads: list[tuple[int, str, int]] = []
     for i, line in enumerate(lines, 1):
@@ -92,7 +98,11 @@ def sections(text: str) -> list[tuple[int, str, int, int]]:
             heads.append((len(m.group(1)), m.group(2).strip(), i))
     out = []
     for idx, (lvl, title, start) in enumerate(heads):
-        end = heads[idx + 1][2] - 1 if idx + 1 < len(heads) else len(lines)
+        end = len(lines)
+        for later_lvl, _later_title, later_start in heads[idx + 1 :]:
+            if later_lvl <= lvl:
+                end = later_start - 1
+                break
         out.append((lvl, title, start, end))
     return out
 
@@ -598,7 +608,7 @@ def check_readoff_values(card_text: str | None) -> Check:
             continue
         if not re.search(r"图\s*\d+", cells[0]):
             continue
-        fig = re.search(r"图\s*\d+", cells[0]).group(0).replace("图 ", "图 ")
+        fig = re.sub(r"\s+", "", re.search(r"图\s*\d+", cells[0]).group(0))
         val = cells[2]
         if not re.fullmatch(r"-?\d+(?:\.\d+)?", val):
             continue  # 【待补】、量程、纯文字都不参与比对
@@ -828,8 +838,10 @@ def check_reuse(draft_text: str, sources: list[str], forbid: list[str]) -> Check
         if not p.exists():
             continue
         try:
-            text = p.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            # Use the shared reader so .docx sources are parsed as documents, not
+            # as deflate-compressed ZIP bytes (which would silently never match).
+            text = sim.read_text(p)
+        except Exception:
             continue
         src_lines[p.name] = {norm(l) for l in text.splitlines() if len(norm(l)) >= 20}
     if not src_lines:
@@ -849,7 +861,8 @@ def check_reuse(draft_text: str, sources: list[str], forbid: list[str]) -> Check
     lines = draft_text.splitlines()
     hits: list[str] = []
     for s, e, title in guard:
-        for i in range(s, min(e, len(lines))):
+        # Ranges are 1-based and inclusive; skip the heading line and include e.
+        for i in range(s + 1, min(e, len(lines)) + 1):
             n = norm(lines[i - 1])
             if len(n) < 20:
                 continue
@@ -972,13 +985,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--reuse-forbid",
         action="append",
-        default=["结果", "分析", "总结", "结论"],
+        default=None,
         help="这些章节不得照搬复用素材（默认：结果/分析/总结/结论）",
     )
     ap.add_argument("--examples", default=str(ROOT / "examples"))
     ap.add_argument("--words", default=str(ROOT / "references" / "禁用词与空话表.md"))
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
+    if args.reuse_forbid is None:
+        args.reuse_forbid = ["结果", "分析", "总结", "结论"]
 
     checks = run(args)
     verdict = overall(checks)

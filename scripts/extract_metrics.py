@@ -76,10 +76,22 @@ def compute(t, y, step: float | None, band: float, lo: float, hi: float, setpoin
 
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
+    n_input = len(y)
+    nan_count = int(np.isnan(y).sum())
+    valid = np.isfinite(t) & np.isfinite(y)
+    if not valid.all():
+        t = t[valid]
+        y = y[valid]
     n = len(y)
-    out: dict = {"n": n, "nan": int(np.isnan(y).sum())}
+    out: dict = {"n": n, "n_input": n_input, "nan": nan_count}
     if n < 10:
-        raise CannotExecute(f"数据点只有 {n} 个，不足以计算指标")
+        raise CannotExecute(f"有效数据点只有 {n} 个，不足以计算指标")
+
+    # Define time zero as the first valid sample. peak_time and settling are
+    # reported relative to it instead of leaking an arbitrary timestamp origin.
+    t_origin = float(t[0])
+    out["t_origin"] = t_origin
+    t = t - t_origin
 
     dt = np.diff(t)
     out["dt"] = float(np.median(dt)) if len(dt) else None
@@ -129,7 +141,12 @@ def compute(t, y, step: float | None, band: float, lo: float, hi: float, setpoin
 
     if setpoint is not None:
         out["sse"] = float(setpoint - y_ss)
-        out["sse_pct"] = float(abs(setpoint - y_ss) / abs(step or amp) * 100.0)
+        denom = step if step is not None else amp
+        if denom == 0:
+            out["sse_pct"] = None
+            out["sse_pct_reason"] = "阶跃幅值为 0，无法计算相对误差"
+        else:
+            out["sse_pct"] = float(abs(setpoint - y_ss) / abs(denom) * 100.0)
     else:
         out["sse"] = None
         out["sse_reason"] = "未提供设定值（--setpoint）"

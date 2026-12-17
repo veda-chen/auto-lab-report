@@ -47,9 +47,16 @@
 - 最近一次 `validate` 的三态门禁与计数（通过 / 未验证 / 待修）；
 - 未验证项与待修项的名称与详情（单项最多展示前 4 条，其余给条数）。
 
-门禁只代表最近一次成功的 `validate`；如果之后还有工具调用，它会显示「待复核」；一次无法解析结果的 `validate` 会替换掉旧门禁而不会保留旧的 PASS。面板只在有这些工具证据的会话里出现，不改变任何报告事实；写作、归因与独立审查仍需按阶段流程完成。只输入 `/auto-lab-report` 不会产生面板——要等第一次调用 `auto_lab_report`。
+门禁只代表最近一次成功的 `validate`；如果之后 `render_docx`、`probe_template`、`extract_media` 写盘，或 `write` / `edit` / `apply_patch` 改了文件，它会显示「待复核」；只读动作不会让门禁过期。一次无法解析结果的 `validate` 会替换掉旧门禁而不会保留旧的 PASS。面板只在有这些工具证据的会话里出现，不改变任何报告事实；写作、归因与独立审查仍需按阶段流程完成。只输入 `/auto-lab-report` 不会产生面板——要等第一次调用 `auto_lab_report`。
 
-插件要求 DSH 0.3.0-rc.2（`engines.dsh: ^0.3.0-rc.2`），并需要本机能找到带 `python-docx` 的 Python（也可用环境变量 `ALR_PYTHON` 指定）。插件无 npm 依赖、无安装脚本，只调用本仓库随包脚本，不上传数据。
+插件要求 DSH 0.3.0-rc.2（`engines.dsh: ^0.3.0-rc.2`），并需要本机能找到带 `python-docx` 的 Python（可用插件行的 `config.python` 或环境变量 `ALR_PYTHON` 指定）。插件无 npm 依赖、无安装脚本，只调用本仓库随包脚本，不上传数据。
+
+## 运行边界与配置
+
+- **遵循会话沙箱**：`auto_lab_report` 每次从 `ctx.sandboxPolicy` 解析当前会话模式。`read-only` 会拒绝 `probe_template` / `render_docx` / `extract_media` 等写盘动作；`workspace-write` 下，`dir`、所有显式路径参数以及原始 `args` 里的路径都必须落在当前会话的 `workspaceRoot` 或 `additionalWritableRoots` 内；受限模式通过 `ctx.sandbox.confine()` 启动 Python，不静默直连。`danger-full-access` 才直接运行。
+- **只在本机执行**：会话的工作目录在远端/容器执行宿主上（`ctx.workingDirectory.host(session)` 有值）时拒绝运行，不会偷偷在 Host 本机跑。
+- **子进程边界**：只保留 allow-list 环境变量（PATH、TEMP、系统目录等），不把 Host 的环境秘钥整体透传；每个子进程默认 120 秒超时、输出上限 8 MiB（`AUTO_LAB_REPORT_TIMEOUT` / `AUTO_LAB_REPORT_OUTPUT_LIMIT` 报错并终止）。
+- **可选配置**：在 `cordis.patch.yml` 的 `auto-lab-report` 行 `config` 里可写 `python`、`timeoutMs`、`maxOutputBytes`；或设置 `ALR_PYTHON`、`ALR_TIMEOUT_MS`、`ALR_MAX_OUTPUT_BYTES`。当前没有导出可视化 Config 表单。
 
 不想装插件时，仍可按下面方式把仓库当普通 skill 使用（但没有 `auto_lab_report` 工具和进展面板）：
 
@@ -73,7 +80,7 @@ python demo/run_demo.py
 
 它会用 `examples/电机控制建模/`（全虚构示范值）现场造一份课程模板，跑完探测、渲染、门禁，产物落在 `demo/out/`。预期结果是 **退出码 2 / UNVERIFIED** —— 那是正确行为，不是失败，原因见下面「三态结论」。
 
-依赖只有 Python 3.10+ 与 `python-docx`（`pandas`、`numpy`、`openpyxl` 按需）。**不要用系统里随便一个 `python`** —— 缺 `python-docx` 会失败，怎么解析解释器见 `references/运行环境适配.md`。
+依赖只有 Python 3.10+、`python-docx`；`pandas`、`numpy`、`openpyxl` 按提取/读表功能按需，读柱图需要 `Pillow`。**不要用系统里随便一个 `python`** —— 缺 `python-docx` 会失败，怎么解析解释器见 `references/运行环境适配.md`。
 
 ---
 
@@ -143,6 +150,7 @@ python demo/run_demo.py
 ```bash
 python scripts/selftest.py   # 脚本回归自测，全部断言通过、退出码 0
 python demo/run_demo.py      # 端到端链路，门禁预期退出码 2（UNVERIFIED）
+node scripts/selftest_plugin.mjs   # Host 投影/沙箱边界回归（需 Node 22+）
 ```
 
 改了 `index.js` / `client.js` 后还需要在 DSH 里重载插件：`plugin_manager` 对 `dsh-auto-lab-report` 执行 `set_bundle(enabled: true)` 会刷新本地链接的改动；再用新会话或调用一次 `auto_lab_report` 确认技能目录、工具与进展面板都已出现。`node --check index.js` / `node --check client.js` 只做语法检查，不等于 UI 渲染验证。
@@ -155,7 +163,7 @@ python demo/run_demo.py      # 端到端链路，门禁预期退出码 2（UNVER
 - **DSH 专属，且只在 0.3.0-rc.2 实测**。Claude Code / Codex 不是当前交付目标，`references/运行环境适配.md` §4 的其它 harness 记录仅是历史实测。
 - **中文优先**。禁用词表与部分门禁规则绑中文措辞，换英文材料需要换词表，扩展点见 `CONTRIBUTING.md`。
 - **Word 相关能力强依赖环境**。docx 渲染跨平台可用；PDF 版式目视需要 Word 或 LibreOffice，没有就如实记 UNVERIFIED。
-- **进展面板是工具证据面板，不是质量认证**。它只由 `auto_lab_report` 的 `meta` 重放得出，不读取报告文件是否在之后被编辑；`工具证据 5/5` 或一条 `PASS` 都不能替代人工核对、Word 目视和独立审查。界面已做 live 槽位与投影校验，尚未做逐页截图确认。
+- **进展面板是工具证据面板，不是质量认证**。它由 `auto_lab_report` 的 `meta` 与可识别的文件修改工具结果重放得出；无法识别 `pwsh` 等任意程序的写文件行为，`工具证据 5/5` 或一条 `PASS` 都不能替代人工核对、Word 目视和独立审查。界面已做 live 槽位与投影校验，尚未做逐页截图确认。
 
 ---
 
